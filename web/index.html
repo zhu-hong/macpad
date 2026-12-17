@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    >
+    <meta name="theme-color" content="#070c15">
+    <title>MacPad · 触控板</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%236ea8ff'/%3E%3Crect x='17' y='13' width='30' height='38' rx='8' fill='none' stroke='%23091322' stroke-width='4'/%3E%3Ccircle cx='32' cy='37' r='4' fill='%23091322'/%3E%3C/svg%3E"
+    >
+    <link rel="stylesheet" href="/assets/style.css">
+    <script type="module" src="/assets/app.mjs"></script>
+  </head>
+  <body>
+    <main class="app">
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 32 32" fill="none">
+              <rect x="7" y="3.5" width="18" height="25" rx="6" stroke="currentColor" stroke-width="2.4" />
+              <circle cx="16" cy="20" r="2.6" fill="currentColor" />
+            </svg>
+          </div>
+          <div>
+            <h1>MacPad</h1>
+            <p class="brand-sub">局域网触控板</p>
+          </div>
+        </div>
+        <div class="top-actions">
+          <div class="status" id="status" data-state="connecting" role="status" aria-live="polite">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="statusText">正在连接</span>
+          </div>
+          <button
+            class="help-button"
+            id="openGestureSheet"
+            type="button"
+            aria-label="查看手势说明"
+            aria-haspopup="dialog"
+            title="手势说明"
+          >
+            <span aria-hidden="true">?</span>
+          </button>
+        </div>
+      </header>
+
+      <section
+        class="pad"
+        id="pad"
+        aria-label="触控区域：单指滑动移动指针，双指滑动滚动，轻点左键，长按或双指轻点右键，轻点两下后按住滑动可拖动"
+      >
+        <div class="pad-glow" aria-hidden="true"></div>
+        <div class="pad-status" id="padStatus" role="status" aria-live="polite" hidden></div>
+        <div class="pad-hint" id="padHint" aria-hidden="true">
+          <div class="gesture-orb">
+            <span class="orb-core"></span>
+          </div>
+          <p class="hint-title">在触控区滑动</p>
+          <p class="hint-sub">单指移动指针 · 双指滚动</p>
+        </div>
+        <div class="pad-overlay" id="padOverlay">
+          <span class="overlay-spinner" aria-hidden="true"></span>
+          <p class="overlay-title" id="overlayTitle">正在连接 Mac…</p>
+          <p class="overlay-detail" id="overlayDetail">请保持手机和 Mac 在同一个局域网</p>
+          <button class="overlay-button" id="retryButton" type="button" hidden>重新连接</button>
+        </div>
+      </section>
+
+      <section class="settings" aria-label="触控设置">
+        <label class="setting-row" for="sensitivity">
+          <span class="setting-name">灵敏度</span>
+          <input id="sensitivity" type="range" min="0.5" max="3" step="0.1" value="1.5" />
+          <output id="sensitivityValue" for="sensitivity">1.5×</output>
+        </label>
+        <label class="setting-row switch-row" for="invertScroll">
+          <span class="setting-name">反向滚动</span>
+          <input id="invertScroll" type="checkbox" />
+          <span class="switch" aria-hidden="true"></span>
+        </label>
+        <label class="setting-row switch-row" for="inertiaEnabled">
+          <span class="setting-name">惯性滚动</span>
+          <input id="inertiaEnabled" type="checkbox" checked />
+          <span class="switch" aria-hidden="true"></span>
+        </label>
+      </section>
+
+      <p class="tips">
+        <span><strong>轻点</strong> 左键</span>
+        <span class="tips-dot" aria-hidden="true">·</span>
+        <span><strong>长按</strong> 右键</span>
+        <span class="tips-dot" aria-hidden="true">·</span>
+        <span><strong>双击后滑动</strong> 拖动</span>
+      </p>
+    </main>
+
+    <dialog class="gesture-sheet" id="gestureSheet" aria-labelledby="gestureSheetTitle">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <header class="sheet-header">
+        <div>
+          <p class="sheet-kicker">MACPAD 触控板</p>
+          <h2 id="gestureSheetTitle">手势速查</h2>
+        </div>
+        <button class="sheet-close" id="closeGestureSheet" type="button" aria-label="关闭手势说明">
+          <span aria-hidden="true">×</span>
+        </button>
+      </header>
+
+      <ul class="gesture-list">
+        <li class="gesture-row">
+          <span class="gesture-badge" aria-hidden="true">单指</span>
+          <div class="gesture-copy">
+            <strong>滑动</strong>
+            <p>移动指针</p>
+          </div>
+        </li>
+        <li class="gesture-row">
+          <span class="gesture-badge" aria-hidden="true">双指</span>
+          <div class="gesture-copy">
+            <strong>滑动</strong>
+            <p>上下、左右滚动</p>
+          </div>
+        </li>
+        <li class="gesture-row">
+          <span class="gesture-badge" aria-hidden="true">轻点</span>
+          <div class="gesture-copy">
+            <strong>左键</strong>
+            <p>单指轻点一下</p>
+          </div>
+        </li>
+        <li class="gesture-row">
+          <span class="gesture-badge" aria-hidden="true">长按</span>
+          <div class="gesture-copy">
+            <strong>右键</strong>
+            <p>单指按住不动约 0.5 秒</p>
+          </div>
+        </li>
+        <li class="gesture-row">
+          <span class="gesture-badge" aria-hidden="true">双指</span>
+          <div class="gesture-copy">
+            <strong>轻点右键</strong>
+            <p>也可以长按不动触发右键</p>
+          </div>
+        </li>
+        <li class="gesture-row">
+          <span class="gesture-badge" aria-hidden="true">双击</span>
+          <div class="gesture-copy">
+            <strong>按住滑动</strong>
+            <p>轻点一下，再轻点并按住滑动；用于拖动或选择文字</p>
+          </div>
+        </li>
+        <li class="gesture-row">
+          <span class="gesture-badge" aria-hidden="true">松手</span>
+          <div class="gesture-copy">
+            <strong>惯性滚动</strong>
+            <p>快速滑动后松手会继续滚；轻触触控区立即停止</p>
+          </div>
+        </li>
+      </ul>
+
+      <p class="sheet-tip">
+        轻触滚动中的触控区只会让它停下，不会触发点击。拖动过程中再放一根手指会结束拖动。
+      </p>
+    </dialog>
+  </body>
+</html>
