@@ -18,6 +18,14 @@ const ui = {
   gestureSheet: $("gestureSheet"),
   openGestureSheet: $("openGestureSheet"),
   closeGestureSheet: $("closeGestureSheet"),
+  openKeyboard: $("openKeyboard"),
+  keyboardSheet: $("keyboardSheet"),
+  closeKeyboardSheet: $("closeKeyboardSheet"),
+  keyboardText: $("keyboardText"),
+  keyboardCount: $("keyboardCount"),
+  keyboardNotice: $("keyboardNotice"),
+  sendKeyboardText: $("sendKeyboardText"),
+  sendReturnKey: $("sendReturnKey"),
 };
 
 const token = new URLSearchParams(window.location.search).get("token") || "";
@@ -26,7 +34,7 @@ const INVERT_SCROLL_KEY = "macpad.invertScroll";
 const INERTIA_KEY = "macpad.inertiaEnabled";
 const DEFAULT_SENSITIVITY = 1.5;
 const MAX_RECONNECT_DELAY = 5000;
-const LONG_PRESS_MS = 500;
+const TEXT_LIMIT = 2000;
 const DRAG_STATUS = "拖动中 · 松手结束";
 const INERTIA_STATUS = "惯性滚动中 · 轻触停止";
 
@@ -40,6 +48,9 @@ let reconnectDelay = 1000;
 let blocked = false;
 let pageHiding = false;
 let lastServerError = "";
+let textSending = false;
+let keySending = false;
+let sentText = "";
 
 const pending = {
   moveX: 0,
@@ -50,7 +61,6 @@ const pending = {
 let flushFrame = 0;
 let inertiaFrame = 0;
 let inertiaLastTime = 0;
-let longPressTimer = 0;
 let gestureDragHeld = false;
 let suppressPadSequence = false;
 const padPointers = new Set();
@@ -69,7 +79,6 @@ const gestures = new TrackpadGestures({
   onDragStart: startGestureDrag,
   onDragEnd: endGestureDrag,
   onFling: startInertia,
-  longPressMs: LONG_PRESS_MS,
 });
 
 function readStorage(key) {
@@ -109,6 +118,7 @@ function setConnectionState(state, label) {
   ui.status.dataset.state = state;
   ui.statusText.textContent = label;
   document.body.dataset.connection = state;
+  updateKeyboardControls();
 }
 
 function showOverlay(title, detail, { retry = false, spinner = true } = {}) {
@@ -163,6 +173,100 @@ function sendClick(button) {
   flushInputNow();
   markEngaged();
   sendMessage({ type: "click", button });
+}
+
+function setKeyboardNotice(text) {
+  ui.keyboardNotice.textContent = text;
+}
+
+function updateKeyboardControls() {
+  const length = ui.keyboardText.value.length;
+  ui.keyboardCount.textContent = `${length} / ${TEXT_LIMIT}`;
+  const busy = textSending || keySending;
+  const canSend = online() && !busy && length > 0;
+  ui.sendKeyboardText.disabled = !canSend;
+  ui.sendKeyboardText.textContent = textSending ? "正在输入…" : "发送到 Mac";
+  ui.sendReturnKey.disabled = !online() || busy;
+  ui.openKeyboard.disabled = !online();
+}
+
+function resetSendState(message) {
+  const wasSending = textSending || keySending;
+  textSending = false;
+  keySending = false;
+  sentText = "";
+  if (wasSending && message) {
+    setKeyboardNotice(message);
+  }
+  updateKeyboardControls();
+}
+
+function sendCurrentKeyboardText() {
+  if (!online() || textSending || keySending) {
+    return;
+  }
+  const text = ui.keyboardText.value;
+  if (!text) {
+    return;
+  }
+  if (!sendMessage({ type: "text", text })) {
+    return;
+  }
+  textSending = true;
+  sentText = text;
+  setKeyboardNotice("正在输入…");
+  updateKeyboardControls();
+}
+
+function sendReturnKey() {
+  if (!online() || textSending || keySending) {
+    return;
+  }
+  if (!sendMessage({ type: "key", key: "enter" })) {
+    return;
+  }
+  keySending = true;
+  setKeyboardNotice("正在回车…");
+  updateKeyboardControls();
+}
+
+function handleTyped(msg) {
+  if (!textSending) {
+    return;
+  }
+  const chars = Number.isFinite(msg.chars) ? msg.chars : 0;
+  textSending = false;
+  if (ui.keyboardText.value === sentText) {
+    ui.keyboardText.value = "";
+  }
+  sentText = "";
+  setKeyboardNotice(`已输入 ${chars} 字`);
+  updateKeyboardControls();
+}
+
+function handleKeyed(msg) {
+  if (!keySending) {
+    return;
+  }
+  keySending = false;
+  setKeyboardNotice(msg.key === "enter" ? "已回车" : "按键已发送");
+  updateKeyboardControls();
+}
+
+function openKeyboardComposer() {
+  if (!online()) {
+    return;
+  }
+  resetInputState(true);
+  ui.keyboardSheet.showModal();
+  ui.keyboardText.focus({ preventScroll: true });
+  updateKeyboardControls();
+}
+
+function closeKeyboardComposer() {
+  if (ui.keyboardSheet.open) {
+    ui.keyboardSheet.close();
+  }
 }
 
 function scheduleFlush() {
@@ -347,29 +451,11 @@ function updateGlow(event) {
   ui.pad.style.setProperty("--glow-y", `${event.clientY - rect.top}px`);
 }
 
-function clearLongPressTimer() {
-  if (longPressTimer) {
-    window.clearTimeout(longPressTimer);
-    longPressTimer = 0;
-  }
-}
-
-function scheduleLongPress() {
-  clearLongPressTimer();
-  longPressTimer = window.setTimeout(() => {
-    longPressTimer = 0;
-    if (online()) {
-      gestures.checkLongPress(performance.now());
-    }
-  }, LONG_PRESS_MS);
-}
-
 function finishPadPointer(event, cancelled) {
   if (!padPointers.has(event.pointerId)) {
     return;
   }
   padPointers.delete(event.pointerId);
-  clearLongPressTimer();
 
   if (!suppressPadSequence && gestures.pointers.has(event.pointerId)) {
     if (cancelled) {
@@ -412,7 +498,6 @@ ui.pad.addEventListener("pointerdown", (event) => {
   }
 
   gestures.down(event.pointerId, event.clientX, event.clientY, performance.now());
-  scheduleLongPress();
 });
 
 ui.pad.addEventListener("pointermove", (event) => {
@@ -437,7 +522,6 @@ ui.pad.addEventListener("lostpointercapture", cancelPadPointer);
 ui.pad.addEventListener("contextmenu", (event) => event.preventDefault());
 
 function resetInputState(sendUps) {
-  clearLongPressTimer();
   stopInertia();
 
   if (gestureDragHeld) {
@@ -544,18 +628,30 @@ function handleServerMessage(data) {
   } catch {
     return;
   }
+  if (msg?.type === "typed") {
+    handleTyped(msg);
+    return;
+  }
+  if (msg?.type === "keyed") {
+    handleKeyed(msg);
+    return;
+  }
   if (msg?.type !== "error") {
     return;
   }
 
   blocked = true;
   lastServerError = String(msg.message || "Mac 拒绝了这次连接。");
+  resetSendState("发送失败");
+  closeKeyboardComposer();
   resetInputState(false);
   setConnectionState("blocked", "无法控制");
   showOverlay("无法控制这台 Mac", lastServerError, { retry: true, spinner: false });
 }
 
 function handleSocketClose(event) {
+  resetSendState("连接已断开，上一步操作未完成");
+  closeKeyboardComposer();
   resetInputState(false);
   if (pageHiding) {
     return;
@@ -660,6 +756,49 @@ ui.gestureSheet.addEventListener("click", (event) => {
     ui.gestureSheet.close();
   }
 });
+
+ui.openKeyboard.addEventListener("click", openKeyboardComposer);
+ui.closeKeyboardSheet.addEventListener("click", closeKeyboardComposer);
+
+ui.keyboardSheet.addEventListener("click", (event) => {
+  if (event.target === ui.keyboardSheet) {
+    closeKeyboardComposer();
+  }
+});
+
+ui.keyboardSheet.addEventListener("close", () => {
+  ui.keyboardText.blur();
+});
+
+ui.keyboardText.addEventListener("input", () => {
+  if (!textSending && !keySending) {
+    setKeyboardNotice("中文输入法可正常组词");
+  }
+  updateKeyboardControls();
+});
+
+ui.sendKeyboardText.addEventListener("click", sendCurrentKeyboardText);
+ui.sendReturnKey.addEventListener("click", sendReturnKey);
+
+function syncVisualViewport() {
+  const viewport = window.visualViewport;
+  if (!viewport) {
+    return;
+  }
+  const bottomGap = Math.max(
+    0,
+    window.innerHeight - viewport.height - viewport.offsetTop,
+  );
+  document.documentElement.style.setProperty("--vv-height", `${viewport.height}px`);
+  document.documentElement.style.setProperty("--vv-bottom-gap", `${bottomGap}px`);
+}
+
+if (window.visualViewport) {
+  window.visualViewport.addEventListener("resize", syncVisualViewport);
+  window.visualViewport.addEventListener("scroll", syncVisualViewport);
+}
+window.addEventListener("resize", syncVisualViewport);
+syncVisualViewport();
 
 window.addEventListener("online", () => {
   if (blocked || pageHiding || online()) {

@@ -51,7 +51,7 @@
       <section
         class="pad"
         id="pad"
-        aria-label="触控区域：单指滑动移动指针，双指滑动滚动，轻点左键，长按或双指轻点右键，轻点两下后按住滑动可拖动"
+        aria-label="触控区域：单指滑动移动指针，双指滑动滚动，轻点左键，双指轻点右键，轻点两下后按住滑动可拖动"
       >
         <div class="pad-glow" aria-hidden="true"></div>
         <div class="pad-status" id="padStatus" role="status" aria-live="polite" hidden></div>
@@ -69,6 +69,31 @@
           <button class="overlay-button" id="retryButton" type="button" hidden>重新连接</button>
         </div>
       </section>
+
+      <button
+        class="keyboard-launch"
+        id="openKeyboard"
+        type="button"
+        aria-haspopup="dialog"
+        aria-controls="keyboardSheet"
+      >
+        <span class="keyboard-launch-icon" aria-hidden="true">
+          <svg viewBox="0 0 28 28" fill="none">
+            <rect x="2.5" y="6" width="23" height="16" rx="4.5" stroke="currentColor" stroke-width="2" />
+            <path
+              d="M7.5 11h.01M11.5 11h.01M15.5 11h.01M19.5 11h.01M8.5 15.5h.01M12.5 15.5h.01M16.5 15.5h.01M20.5 15.5h.01M10.5 18.5h7"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+            />
+          </svg>
+        </span>
+        <span class="keyboard-launch-copy">
+          <strong>键盘输入</strong>
+          <small>手机打字，发送到 Mac 当前焦点</small>
+        </span>
+        <span class="keyboard-launch-chevron" aria-hidden="true">›</span>
+      </button>
 
       <section class="settings" aria-label="触控设置">
         <label class="setting-row" for="sensitivity">
@@ -91,7 +116,7 @@
       <p class="tips">
         <span><strong>轻点</strong> 左键</span>
         <span class="tips-dot" aria-hidden="true">·</span>
-        <span><strong>长按</strong> 右键</span>
+        <span><strong>双指轻点</strong> 右键</span>
         <span class="tips-dot" aria-hidden="true">·</span>
         <span><strong>双击后滑动</strong> 拖动</span>
       </p>
@@ -132,17 +157,10 @@
           </div>
         </li>
         <li class="gesture-row">
-          <span class="gesture-badge" aria-hidden="true">长按</span>
-          <div class="gesture-copy">
-            <strong>右键</strong>
-            <p>单指按住不动约 0.5 秒</p>
-          </div>
-        </li>
-        <li class="gesture-row">
           <span class="gesture-badge" aria-hidden="true">双指</span>
           <div class="gesture-copy">
-            <strong>轻点右键</strong>
-            <p>也可以长按不动触发右键</p>
+            <strong>轻点</strong>
+            <p>右键单击</p>
           </div>
         </li>
         <li class="gesture-row">
@@ -163,6 +181,60 @@
 
       <p class="sheet-tip">
         轻触滚动中的触控区只会让它停下，不会触发点击。拖动过程中再放一根手指会结束拖动。
+      </p>
+    </dialog>
+
+    <dialog class="gesture-sheet keyboard-sheet" id="keyboardSheet" aria-labelledby="keyboardTitle">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <header class="sheet-header">
+        <div>
+          <p class="sheet-kicker">MACPAD 键盘</p>
+          <h2 id="keyboardTitle">发送文字到 Mac</h2>
+        </div>
+        <button class="sheet-close" id="closeKeyboardSheet" type="button" aria-label="关闭键盘输入">
+          <span aria-hidden="true">×</span>
+        </button>
+      </header>
+
+      <p class="keyboard-lead">
+        先用触控板点一下 Mac 上的输入框，再在手机上打字。点击“发送到 Mac”写入文字；需要提交时点“回车”，它不会发送输入框里尚未发送的文字。
+      </p>
+
+      <textarea
+        class="keyboard-text"
+        id="keyboardText"
+        rows="4"
+        maxlength="2000"
+        aria-label="要发送到 Mac 的文字"
+        placeholder="在手机上输入要发送的文字…"
+        autocomplete="off"
+        autocorrect="off"
+        autocapitalize="off"
+        spellcheck="false"
+      ></textarea>
+
+      <div class="keyboard-meta">
+        <span id="keyboardCount">0 / 2000</span>
+        <span id="keyboardNotice" role="status" aria-live="polite">中文输入法可正常组词</span>
+      </div>
+
+      <div class="keyboard-actions">
+        <button class="keyboard-send" id="sendKeyboardText" type="button" disabled>发送到 Mac</button>
+        <button
+          class="keyboard-return"
+          id="sendReturnKey"
+          type="button"
+          aria-label="在 Mac 当前焦点按回车键"
+          title="仅发送回车，不发送上方文字"
+          disabled
+        >
+          <span class="keyboard-return-symbol" aria-hidden="true">↵</span>
+          <span>回车</span>
+        </button>
+      </div>
+
+      <p class="sheet-tip">
+        通过 Unicode 键盘事件直接输入，不读取也不修改剪贴板。密码框和少数 App 可能不接受这种输入。
       </p>
     </dialog>
   </body>

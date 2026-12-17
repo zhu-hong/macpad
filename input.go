@@ -7,9 +7,12 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"strings"
+	"unicode/utf16"
 )
 
 const maxDelta = 4096
+const maxTextUnits = 2000
 
 // message is one input command sent by the browser to the Mac.
 type message struct {
@@ -17,6 +20,8 @@ type message struct {
 	DX     float64 `json:"dx,omitempty"`
 	DY     float64 `json:"dy,omitempty"`
 	Button string  `json:"button,omitempty"`
+	Text   string  `json:"text,omitempty"`
+	Key    string  `json:"key,omitempty"`
 }
 
 func decodeMessage(data []byte) (message, error) {
@@ -36,8 +41,8 @@ func decodeMessage(data []byte) (message, error) {
 func validateMessage(msg message) error {
 	switch msg.Type {
 	case "move", "scroll":
-		if msg.Button != "" {
-			return fmt.Errorf("%s does not accept a button", msg.Type)
+		if msg.Button != "" || msg.Text != "" || msg.Key != "" {
+			return fmt.Errorf("%s does not accept a button or text", msg.Type)
 		}
 		if math.IsNaN(msg.DX) || math.IsInf(msg.DX, 0) ||
 			math.IsNaN(msg.DY) || math.IsInf(msg.DY, 0) {
@@ -47,8 +52,31 @@ func validateMessage(msg message) error {
 			return fmt.Errorf("delta exceeds %d", maxDelta)
 		}
 	case "click", "down", "up":
+		if msg.Text != "" || msg.Key != "" {
+			return fmt.Errorf("%s does not accept text", msg.Type)
+		}
 		if !validButton(msg.Button) {
 			return fmt.Errorf("unknown mouse button %q", msg.Button)
+		}
+	case "text":
+		if msg.Button != "" || msg.DX != 0 || msg.DY != 0 || msg.Key != "" {
+			return errors.New("text accepts only a text field")
+		}
+		if msg.Text == "" {
+			return errors.New("text is empty")
+		}
+		if strings.ContainsRune(msg.Text, '\x00') {
+			return errors.New("text contains a NUL character")
+		}
+		if len(utf16.Encode([]rune(msg.Text))) > maxTextUnits {
+			return fmt.Errorf("text exceeds %d UTF-16 code units", maxTextUnits)
+		}
+	case "key":
+		if msg.Button != "" || msg.DX != 0 || msg.DY != 0 || msg.Text != "" {
+			return errors.New("key accepts only a key field")
+		}
+		if msg.Key != "enter" {
+			return fmt.Errorf("unsupported key %q", msg.Key)
 		}
 	default:
 		return fmt.Errorf("unknown message type %q", msg.Type)
@@ -73,6 +101,8 @@ type inputInjector interface {
 	Click(button string) error
 	MouseDown(button string) error
 	MouseUp(button string) error
+	TypeText(text string) error
+	KeyTap(key string) error
 }
 
 // inputController preserves fractional deltas between messages and remembers
@@ -125,6 +155,10 @@ func (c *inputController) handle(msg message) error {
 		err := c.injector.MouseUp(msg.Button)
 		delete(c.pressed, msg.Button)
 		return err
+	case "text":
+		return c.injector.TypeText(msg.Text)
+	case "key":
+		return c.injector.KeyTap(msg.Key)
 	default:
 		return fmt.Errorf("unsupported message type %q", msg.Type)
 	}

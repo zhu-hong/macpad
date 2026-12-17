@@ -1,6 +1,6 @@
 # MacPad
 
-局域网手机触控板的最小原型：在 macOS 上运行一个 Go 程序，它会启动内嵌的网页服务；手机浏览器打开网页后，用手势控制这台 Mac 的鼠标移动、点击和滚动。点击和滚动使用 RobotGo，移动和拖拽通过 CoreGraphics 事件补强（见下面的 macOS 27 兼容性修复）。
+局域网手机触控板 + 键盘输入的最小原型：在 macOS 上运行一个 Go 程序，它会启动内嵌的网页服务；手机浏览器打开网页后，用手势控制这台 Mac 的鼠标移动、点击和滚动，也可以把手机输入的整段文字直接写入 Mac 当前焦点。点击和滚动使用 RobotGo，移动、拖拽和文字输入通过 CoreGraphics 事件补强。
 
 ![MacPad 手机触控板页面](docs/preview.png)
 
@@ -36,12 +36,11 @@ open "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Pri
 | 单指在触控区滑动 | 移动指针 |
 | 双指滑动 | 上下、左右滚动 |
 | 单指轻点 | 左键单击 |
-| 单指按住不动约 0.5 秒 | 右键单击 |
-| 双指轻点 | 右键单击（也可以单指长按） |
+| 双指轻点 | 右键单击 |
 | 轻点一下，再轻点并按住滑动 | 左键拖动或选择文字 |
 | 快速双指滑动后松手 | 惯性滚动；轻触触控区立即停止 |
 
-页面右上角的 `?` 按钮可以随时打开这份手势速查。屏幕上的左右键按钮已经去掉，拖动完全使用“双击后滑动”；长按不动超过 0.5 秒触发右键，移动超过触控阈值会取消长按。“轻点两下”的第二次轻点会进入拖动预备状态，所以不会误触发长按右键。
+页面右上角的 `?` 按钮可以随时打开这份手势速查。屏幕上的左右键按钮已经去掉，右键使用双指轻点，拖动使用“双击后滑动”；单指按住不动不会触发右键。“轻点两下”的第二次轻点会进入拖动预备状态，保持不动不会触发点击。
 
 <details>
 <summary>手势速查弹层预览</summary>
@@ -53,6 +52,21 @@ open "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Pri
 “灵敏度”同时影响指针移动、滚动和惯性的速度。滚动方向直接跟随双指移动方向；如果 Mac 关闭了“自然滚动”导致方向相反，打开页面上的“反向滚动”即可。“惯性滚动”可以单独关闭。这三项设置保存在浏览器的 localStorage 中。
 
 几个边界行为：惯性滚动时，第一下触摸只用于停住滚动，不会触发点击；拖动过程中再放一根手指会结束拖动，避免一边按住左键一边误滚动。
+
+## 键盘输入
+
+先用触控板点一下 Mac 上要输入的文本框，然后点网页里的“键盘输入”。弹出的输入面板会聚焦文本框并唤起手机输入法。手机上可以正常使用拼音、联想、语音和 emoji；**完整输入之后点击“发送到 Mac”**，文字才会通过 WebSocket 发给 Mac。
+
+![MacPad 键盘输入面板](docs/keyboard-input.png)
+
+- 不做逐字符实时同步；输入过程中只修改手机上的文本框。
+- Mac 端通过 `CGEventKeyboardSetUnicodeString` 发送 Unicode 键盘事件，直接写入当前焦点，不读取也不修改剪贴板。
+- 按 Unicode 字素簇切成不超过 16 个 UTF-16 单元的短块；换行单独发送，避免长文本截断、emoji 乱序或事件以换行开头时后面的内容丢失。
+- 单个文本框上限 2000 个 UTF-16 单元；服务器成功输入后返回 `typed` 确认，页面收到确认才清空输入框并提示“已输入 N 字”。
+- “发送到 Mac”旁边的“回车”按钮发送真正的 Return 按键事件（键码 36），不会发送或清空输入框里尚未发送的文字；完成后服务器返回 `keyed` 确认。
+- 输入面板会按 `visualViewport` 调整位置，适配手机键盘弹起后的可视区域。
+
+限制：网页不能替 Mac 的其他应用设置焦点，文字会进入 Mac 当前真正拥有键盘焦点的控件；密码框和少数不接受合成 Unicode 键盘事件的 App 可能无法输入。当前版本没有发送 Backspace、Tab、Esc 或快捷键的按键按钮。Mac 的输入法不会被调用，因为手机上已经完成了组词，Mac 收到的就是最终文字。
 
 ## 参数
 
@@ -74,22 +88,23 @@ open "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Pri
 
 ```text
 手机浏览器（web/，嵌入 Go 二进制）
-   │ Pointer Events 手势 → WebSocket 消息
+   │ Pointer Events 手势 + 键盘文本 → WebSocket 消息
    ▼
 Go：HTTP 静态页 + /ws 输入会话
    │
-inputController：分帧位移累计、按键状态、断线释放
+inputController：分帧位移累计、按键状态、断线释放、文本输入
    │
-RobotGo（点击、滚动）+ CoreGraphics（移动、拖拽）→ macOS
+RobotGo（点击、滚动）+ CoreGraphics（移动、拖拽、Unicode 文本）→ macOS
 ```
 
 - `input.go`：输入消息、校验、小数位移累计、按键状态。
 - `server.go`：令牌校验、WebSocket 会话、同一时间只保留最新控制器。
 - `startup.go`：随机令牌、局域网地址发现、页面 URL。
 - `robotgo_injector.go`：鼠标注入适配层；点击和滚动交给 RobotGo，移动、拖拽和边界裁剪走 CoreGraphics。
-- `macos_input.go`：CoreGraphics CGEvent 小封装：读取光标位置、裁剪到显示器范围、发送正确的拖拽事件。
-- `web/trackpad.mjs`：不依赖 DOM 的手势识别（含双击拖动、长按右键、惯性速度估算）与惯性计算，可用 Node 单测。
-- `web/app.mjs`：页面事件绑定、按 `requestAnimationFrame` 合并并发送位移，以及惯性滚动循环。
+- `macos_input.go`：CoreGraphics CGEvent 小封装：读取光标位置、裁剪到显示器范围、发送正确的拖拽事件和 Unicode 键盘事件。
+- `unicode_text.go`：按字素簇切分文本、隔离换行，控制每个 Unicode 键盘事件的大小。
+- `web/trackpad.mjs`：不依赖 DOM 的手势识别（含双击拖动、惯性速度估算）与惯性计算，可用 Node 单测。
+- `web/app.mjs`：页面事件绑定、按 `requestAnimationFrame` 合并并发送位移、惯性滚动循环，以及键盘输入面板和 `typed` 确认处理。
 
 ## macOS 27 兼容性修复
 
@@ -106,14 +121,14 @@ node --test web/trackpad.test.mjs
 go vet ./...
 ```
 
-大多数 Go 测试使用 fake injector，不会移动真实鼠标；另有显示器边界裁剪的纯逻辑测试。手势与惯性逻辑目前有 33 项 Node 单测。已在 macOS 27.2.1 上通过实际 WebSocket 输入路径验证了窗口拖拽和 Dock 底部弹出。
+大多数 Go 测试使用 fake injector，不会移动真实鼠标；另有显示器边界裁剪、文本分块等纯逻辑测试。手势与惯性逻辑目前有 31 项 Node 单测。已在 macOS 27.2.1 上通过实际 WebSocket 输入路径验证了窗口拖拽、Dock 底部弹出、中英混排、emoji、多行和 2000 字文本直接输入（剪贴板 `changeCount` 前后不变），以及回车键事件。
 
 ## 原型边界与注意点
 
 - 当前只有一个命令行二进制，没有打包 `.app`、菜单栏图标、开机自启或开发者签名。正式分发时，macOS 的辅助控制授权需要稳定的应用签名和 bundle 标识。
 - 页面走局域网明文 HTTP/WS，不是 HTTPS。每次启动生成一个新的随机访问令牌，二维码和终端 URL 中带有这个令牌，因此只应在可信局域网内使用，不要把地址或二维码发给不可信的人，也不要做公网端口转发。
 - 同一时间只有一个控制连接；新连接会接管控制并释放旧连接可能按住的按钮。旧页面不会自动抢回，需要手动点“重新连接”。断线、窗口失焦或页面隐藏时也会尝试释放按住的按钮。
-- 不包含键盘输入、双指缩放、三指手势或系统登录/锁屏界面的控制。
+- 不包含特殊按键/快捷键、双指缩放、三指手势或系统登录/锁屏界面的控制。
 - 令牌不落盘，重启 MacPad 后旧链接会失效，需要重新扫码。手机端设置（灵敏度、反向滚动和惯性滚动）会保留。
 
-代码留在本地，未初始化 Git 仓库，也没有提交记录。
+本轮改动留在工作区，未提交。

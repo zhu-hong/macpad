@@ -101,6 +101,26 @@ func (r *robotGoInjector) MouseUp(button string) error {
 	return err
 }
 
+func (r *robotGoInjector) TypeText(text string) error {
+	chunks := splitUnicodeText(text, maxTextChunkUnits)
+	for i, chunk := range chunks {
+		if err := postUnicodeText(chunk); err != nil {
+			return err
+		}
+		if i < len(chunks)-1 {
+			time.Sleep(8 * time.Millisecond)
+		}
+	}
+	return nil
+}
+
+func (r *robotGoInjector) KeyTap(key string) error {
+	if key != "enter" {
+		return fmt.Errorf("unsupported key %q", key)
+	}
+	return postKeyCode(36) // macOS virtual key code for Return.
+}
+
 func buttonCode(button string) (int, bool) {
 	switch button {
 	case "left":

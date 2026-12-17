@@ -17,7 +17,6 @@ export class TrackpadGestures {
     onFling = () => {},
     tapMaxMs = 400,
     moveSlop = 10,
-    longPressMs = 500,
     doubleTapMs = 350,
     doubleTapSlop = 28,
     flingMinSpeed = 250,
@@ -33,7 +32,6 @@ export class TrackpadGestures {
     this.onFling = onFling;
     this.tapMaxMs = tapMaxMs;
     this.moveSlop = moveSlop;
-    this.longPressMs = longPressMs;
     this.doubleTapMs = doubleTapMs;
     this.doubleTapSlop = doubleTapSlop;
     this.flingMinSpeed = flingMinSpeed;
@@ -237,30 +235,6 @@ export class TrackpadGestures {
       elapsed <= this.doubleTapMs &&
       Math.hypot(x - this.lastSingleTapX, y - this.lastSingleTapY) <= this.doubleTapSlop
     );
-  }
-
-  // The page calls this from a timer. The gesture stays a right click only if
-  // exactly one ordinary (not second-tap) finger has stayed still long enough.
-  checkLongPress(now = nowMs()) {
-    if (
-      this.cancelled ||
-      this.secondTap ||
-      this.dragActive ||
-      this.maxPointers !== 1 ||
-      this.downCount !== 1 ||
-      this.pointers.size !== 1 ||
-      this.motion >= this.moveSlop
-    ) {
-      return false;
-    }
-    if (now - this.sequenceStart < this.longPressMs) {
-      return false;
-    }
-    // Cancel the sequence so lifting the finger cannot also produce a left
-    // click and moving afterwards cannot move the cursor.
-    this.cancelled = true;
-    this.onRightClick();
-    return true;
   }
 
   endDrag() {

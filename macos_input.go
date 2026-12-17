@@ -37,6 +37,63 @@ static int macpadFillDisplayRects(double *out, int capacity) {
 	return (int)count;
 }
 
+// Post one chunk of direct Unicode text. This is a keyboard event pair, not a
+// clipboard operation, so the Mac's clipboard is never read or written.
+static int macpadPostUnicodeText(const uint16_t *units, int length) {
+	if (length <= 0) {
+		return 0;
+	}
+	CGEventSourceRef source = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
+	if (source != NULL) {
+		CGEventSourceSetLocalEventsSuppressionInterval(source, 0.0);
+	}
+	for (int down = 1; down >= 0; down--) {
+		CGEventRef event = CGEventCreateKeyboardEvent(source, 0, down == 1);
+		if (event == NULL) {
+			if (source != NULL) {
+				CFRelease(source);
+			}
+			return -1;
+		}
+		CGEventKeyboardSetUnicodeString(event, (UniCharCount)length, (const UniChar *)units);
+		CGEventPost(kCGHIDEventTap, event);
+		CFRelease(event);
+		if (down == 1) {
+			usleep(1000);
+		}
+	}
+	if (source != NULL) {
+		CFRelease(source);
+	}
+	return 0;
+}
+
+// Post a real Return key press (virtual key code 36), not a Unicode newline.
+static int macpadPostKeyCode(int keyCode) {
+	CGEventSourceRef source = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
+	if (source != NULL) {
+		CGEventSourceSetLocalEventsSuppressionInterval(source, 0.0);
+	}
+	for (int down = 1; down >= 0; down--) {
+		CGEventRef event = CGEventCreateKeyboardEvent(source, (CGKeyCode)keyCode, down == 1);
+		if (event == NULL) {
+			if (source != NULL) {
+				CFRelease(source);
+			}
+			return -1;
+		}
+		CGEventPost(kCGHIDEventTap, event);
+		CFRelease(event);
+		if (down == 1) {
+			usleep(1000);
+		}
+	}
+	if (source != NULL) {
+		CFRelease(source);
+	}
+	return 0;
+}
+
 static int macpadPostMouse(CGEventType type, double x, double y, CGMouseButton button,
 						   long long eventNumber, long long clickState) {
 	CGEventSourceRef source = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
@@ -91,6 +148,7 @@ import "C"
 import (
 	"errors"
 	"math"
+	"unsafe"
 )
 
 type displayRect struct {
@@ -167,6 +225,23 @@ func postButton(buttonCode, phase int, x, y float64, eventNumber, clickState int
 	if C.macpadPostButton(C.int(buttonCode), C.int(phase), C.double(x), C.double(y),
 		C.longlong(eventNumber), C.longlong(clickState)) != 0 {
 		return errors.New("unable to post the mouse button event")
+	}
+	return nil
+}
+
+func postUnicodeText(units []uint16) error {
+	if len(units) == 0 {
+		return nil
+	}
+	if C.macpadPostUnicodeText((*C.uint16_t)(unsafe.Pointer(&units[0])), C.int(len(units))) != 0 {
+		return errors.New("unable to post the Unicode text event")
+	}
+	return nil
+}
+
+func postKeyCode(keyCode int) error {
+	if C.macpadPostKeyCode(C.int(keyCode)) != 0 {
+		return errors.New("unable to post the key event")
 	}
 	return nil
 }

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"testing/fstest"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coder/websocket"
 )
@@ -129,6 +130,96 @@ func TestServerInjectsControllerMessagesInOrder(t *testing.T) {
 	}
 	if got := calls[:3]; !equalCalls(got, want) {
 		t.Fatalf("calls = %#v, want %#v", got, want)
+	}
+}
+
+func TestServerInjectsCompletedTextAndAcknowledges(t *testing.T) {
+	fake := &fakeInjector{}
+	ts := newTestServer(t, fake, func() bool { return true })
+	conn := dialTestSocket(t, ts)
+	const text = "你好，Mac 👋\n第二行"
+
+	writeTestMessage(t, conn, message{Type: "text", Text: text})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, data, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatalf("reading text acknowledgment: %v", err)
+	}
+	var ack struct {
+		Type  string `json:"type"`
+		Chars int    `json:"chars"`
+	}
+	if err := json.Unmarshal(data, &ack); err != nil {
+		t.Fatal(err)
+	}
+	if ack.Type != "typed" || ack.Chars != utf8.RuneCountInString(text) {
+		t.Fatalf("text acknowledgment = %#v, want typed with %d chars", ack, utf8.RuneCountInString(text))
+	}
+
+	calls := waitForCalls(t, fake, 1)
+	if len(calls) != 1 || calls[0].name != "text" || calls[0].text != text {
+		t.Fatalf("injector calls = %#v, want one unchanged text", calls)
+	}
+}
+
+func TestServerAcceptsTextLargerThanTheOldReadLimit(t *testing.T) {
+	fake := &fakeInjector{}
+	ts := newTestServer(t, fake, func() bool { return true })
+	conn := dialTestSocket(t, ts)
+	text := strings.Repeat("你好", 750)
+
+	writeTestMessage(t, conn, message{Type: "text", Text: text})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, data, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatalf("reading long-text acknowledgment: %v", err)
+	}
+	var ack struct {
+		Type  string `json:"type"`
+		Chars int    `json:"chars"`
+	}
+	if err := json.Unmarshal(data, &ack); err != nil {
+		t.Fatal(err)
+	}
+	if ack.Type != "typed" || ack.Chars != 1500 {
+		t.Fatalf("long text acknowledgment = %#v, want typed with 1500 chars", ack)
+	}
+	calls := waitForCalls(t, fake, 1)
+	if len(calls) != 1 || calls[0].name != "text" || calls[0].text != text {
+		t.Fatalf("long text was not forwarded unchanged")
+	}
+}
+
+func TestServerInjectsEnterKeyAndAcknowledges(t *testing.T) {
+	fake := &fakeInjector{}
+	ts := newTestServer(t, fake, func() bool { return true })
+	conn := dialTestSocket(t, ts)
+
+	writeTestMessage(t, conn, message{Type: "key", Key: "enter"})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, data, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatalf("reading key acknowledgment: %v", err)
+	}
+	var ack struct {
+		Type string `json:"type"`
+		Key  string `json:"key"`
+	}
+	if err := json.Unmarshal(data, &ack); err != nil {
+		t.Fatal(err)
+	}
+	if ack.Type != "keyed" || ack.Key != "enter" {
+		t.Fatalf("key acknowledgment = %#v, want keyed/enter", ack)
+	}
+	calls := waitForCalls(t, fake, 1)
+	if len(calls) != 1 || calls[0].name != "key" || calls[0].key != "enter" {
+		t.Fatalf("injector calls = %#v, want one enter key", calls)
 	}
 }
 
@@ -279,6 +370,9 @@ func TestEmbeddedWebAssetsAreServedButNodeTestsAreNot(t *testing.T) {
 		`id="pad"`,
 		`id="inertiaEnabled"`,
 		`id="gestureSheet"`,
+		`id="keyboardSheet"`,
+		`id="keyboardText"`,
+		`id="openKeyboard"`,
 	} {
 		if resp.StatusCode != http.StatusOK || !strings.Contains(string(page), needle) {
 			t.Fatalf("embedded index missing %q (status %d)", needle, resp.StatusCode)

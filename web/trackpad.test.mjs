@@ -364,36 +364,28 @@ test("fresh interaction reset forgets a pending double-tap chain", () => {
   assert.deepEqual(calls, [["left"], ["move", 20, 0]]);
 });
 
-test("holding one finger still triggers one right click and suppresses later movement", () => {
-  const { gestures, calls } = trackedHarness({ longPressMs: 500 });
-  gestures.down(1, 100, 100, 1_000);
-  assert.equal(gestures.checkLongPress(1_400), false);
+test("holding one finger still does not produce a click or right click", () => {
+  const { gestures, calls } = trackedHarness();
+  gestures.down(1, 100, 100, 0);
+  gestures.up(1, 1_000);
+
   assert.deepEqual(calls, []);
-
-  assert.equal(gestures.checkLongPress(1_500), true);
-  assert.deepEqual(calls, [["right"]]);
-
-  gestures.move(1, 116, 100, 1_520);
-  gestures.up(1, 1_600);
-  assert.deepEqual(calls, [["right"]]);
 });
 
-test("moving before the long-press threshold cancels the right click", () => {
-  const { gestures, calls } = trackedHarness({ longPressMs: 500 });
+test("moving after a long hold is an ordinary pointer move, not right click", () => {
+  const { gestures, calls } = trackedHarness();
   gestures.down(1, 100, 100, 1_000);
-  gestures.move(1, 116, 100, 1_100);
-  assert.equal(gestures.checkLongPress(1_600), false);
+  gestures.move(1, 116, 100, 1_600);
   gestures.up(1, 1_700);
 
   assert.deepEqual(calls, [["move", 16, 0]]);
 });
 
-test("a second tap waiting for drag is never turned into a long-press right click", () => {
-  const { gestures, calls } = trackedHarness({ longPressMs: 500 });
+test("a second tap waiting for drag stays silent until movement", () => {
+  const { gestures, calls } = trackedHarness();
   gestures.down(1, 100, 100, 0);
   gestures.up(1, 50);
   gestures.down(2, 100, 100, 150);
-  assert.equal(gestures.checkLongPress(650), false);
   gestures.move(2, 112, 100, 700);
   gestures.up(2, 750);
 
@@ -403,27 +395,6 @@ test("a second tap waiting for drag is never turned into a long-press right clic
     ["move", 12, 0],
     ["drag-end"],
   ]);
-});
-
-test("a second finger cancels long-press right click", () => {
-  const { gestures, calls } = trackedHarness({ longPressMs: 500 });
-  gestures.down(1, 100, 100, 0);
-  gestures.down(2, 140, 100, 100);
-  assert.equal(gestures.checkLongPress(600), false);
-  gestures.cancel(1, 610);
-  gestures.cancel(2, 610);
-
-  assert.deepEqual(calls, []);
-});
-
-test("small jitter below the tap slop still counts as holding still", () => {
-  const { gestures, calls } = trackedHarness({ longPressMs: 500 });
-  gestures.down(1, 100, 100, 0);
-  gestures.move(1, 104, 100, 80);
-  assert.equal(gestures.checkLongPress(500), true);
-  gestures.up(1, 540);
-
-  assert.deepEqual(calls, [["right"]]);
 });
 
 test("scroll momentum decays, emits movement, and eventually stops", () => {

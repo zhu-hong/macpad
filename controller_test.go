@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -12,6 +13,8 @@ type injectedCall struct {
 	name   string
 	a, b   int
 	button string
+	text   string
+	key    string
 }
 
 type fakeInjector struct {
@@ -38,6 +41,18 @@ func (f *fakeInjector) Scroll(dx, dy int) error       { return f.record("scroll"
 func (f *fakeInjector) Click(button string) error     { return f.record("click", 0, 0, button) }
 func (f *fakeInjector) MouseDown(button string) error { return f.record("down", 0, 0, button) }
 func (f *fakeInjector) MouseUp(button string) error   { return f.record("up", 0, 0, button) }
+func (f *fakeInjector) TypeText(text string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, injectedCall{name: "text", text: text})
+	return f.fail["text"]
+}
+func (f *fakeInjector) KeyTap(key string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, injectedCall{name: "key", key: key})
+	return f.fail["key"]
+}
 
 func TestControllerMovesWithAccumulatedFractionalDeltas(t *testing.T) {
 	fake := &fakeInjector{}
@@ -136,6 +151,33 @@ func TestControllerClickAndScrollAreForwardedImmediately(t *testing.T) {
 	}
 }
 
+func TestControllerForwardsCompletedTextUnchanged(t *testing.T) {
+	fake := &fakeInjector{}
+	c := newInputController(fake)
+	const text = "你好，Mac 👋\n第二行"
+
+	if err := c.handle(message{Type: "text", Text: text}); err != nil {
+		t.Fatal(err)
+	}
+	want := []injectedCall{{name: "text", text: text}}
+	if !reflect.DeepEqual(fake.calls, want) {
+		t.Fatalf("calls = %#v, want %#v", fake.calls, want)
+	}
+}
+
+func TestControllerForwardsEnterKey(t *testing.T) {
+	fake := &fakeInjector{}
+	c := newInputController(fake)
+
+	if err := c.handle(message{Type: "key", Key: "enter"}); err != nil {
+		t.Fatal(err)
+	}
+	want := []injectedCall{{name: "key", key: "enter"}}
+	if !reflect.DeepEqual(fake.calls, want) {
+		t.Fatalf("calls = %#v, want %#v", fake.calls, want)
+	}
+}
+
 func TestControllerStillForgetsButtonWhenReleaseFails(t *testing.T) {
 	fake := &fakeInjector{fail: map[string]error{"up": errors.New("release failed")}}
 	c := newInputController(fake)
@@ -169,6 +211,23 @@ func TestValidateMessage(t *testing.T) {
 		{name: "NaN", msg: message{Type: "move", DX: math.NaN()}, wantErr: true},
 		{name: "Infinity", msg: message{Type: "scroll", DY: math.Inf(1)}, wantErr: true},
 		{name: "button on move", msg: message{Type: "move", DX: 1, Button: "left"}, wantErr: true},
+		{name: "valid text", msg: message{Type: "text", Text: "你好，Mac 👋\n第二行"}},
+		{name: "empty text", msg: message{Type: "text"}, wantErr: true},
+		{name: "text with NUL", msg: message{Type: "text", Text: "a\x00b"}, wantErr: true},
+		{name: "overlong text", msg: message{Type: "text", Text: strings.Repeat("a", maxTextUnits+1)}, wantErr: true},
+		{name: "emojis count as UTF-16 units", msg: message{Type: "text", Text: strings.Repeat("😀", maxTextUnits/2)}},
+		{name: "emoji text over limit", msg: message{Type: "text", Text: strings.Repeat("😀", maxTextUnits/2+1)}, wantErr: true},
+		{name: "text with delta", msg: message{Type: "text", Text: "hello", DX: 1}, wantErr: true},
+		{name: "text with button", msg: message{Type: "text", Text: "hello", Button: "left"}, wantErr: true},
+		{name: "move with text", msg: message{Type: "move", DX: 1, Text: "hello"}, wantErr: true},
+		{name: "valid enter key", msg: message{Type: "key", Key: "enter"}},
+		{name: "missing key", msg: message{Type: "key"}, wantErr: true},
+		{name: "unknown key", msg: message{Type: "key", Key: "tab"}, wantErr: true},
+		{name: "key with text", msg: message{Type: "key", Key: "enter", Text: "hello"}, wantErr: true},
+		{name: "key with delta", msg: message{Type: "key", Key: "enter", DY: 1}, wantErr: true},
+		{name: "key with button", msg: message{Type: "key", Key: "enter", Button: "left"}, wantErr: true},
+		{name: "text with key", msg: message{Type: "text", Text: "hello", Key: "enter"}, wantErr: true},
+		{name: "move with key", msg: message{Type: "move", DX: 1, Key: "enter"}, wantErr: true},
 	}
 
 	for _, tt := range tests {

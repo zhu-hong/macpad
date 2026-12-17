@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coder/websocket"
 )
@@ -97,7 +98,9 @@ func (s *appServer) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer conn.CloseNow()
-	conn.SetReadLimit(1024)
+	// A 2000 UTF-16-unit text message can be several kilobytes once JSON
+	// escaped; validation below still enforces the much smaller text limit.
+	conn.SetReadLimit(64 << 10)
 
 	if s.canInject != nil && !s.canInject() {
 		_ = writeError(conn, "尚未获得辅助控制权限。请在 系统设置 → 隐私与安全性 → 设备控制和数据访问（旧版 macOS 叫“辅助功能”）中允许本程序或终端，然后重新打开此页面。")
@@ -138,6 +141,16 @@ func (s *appServer) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 			log.Printf("input injection failed: %v", err)
 			_ = writeError(conn, "输入注入失败，请检查 macOS 的辅助控制权限。")
 			_ = conn.Close(websocket.StatusInternalError, "input injection failed")
+			return
+		}
+		var ackErr error
+		switch msg.Type {
+		case "text":
+			ackErr = writeTyped(conn, utf8.RuneCountInString(msg.Text))
+		case "key":
+			ackErr = writeKeyed(conn, msg.Key)
+		}
+		if ackErr != nil {
 			return
 		}
 	}
@@ -202,10 +215,28 @@ func (s *appServer) shutdown() {
 }
 
 func writeError(conn *websocket.Conn, text string) error {
-	data, err := json.Marshal(struct {
+	return writeJSON(conn, struct {
 		Type    string `json:"type"`
 		Message string `json:"message"`
 	}{Type: "error", Message: text})
+}
+
+func writeTyped(conn *websocket.Conn, chars int) error {
+	return writeJSON(conn, struct {
+		Type  string `json:"type"`
+		Chars int    `json:"chars"`
+	}{Type: "typed", Chars: chars})
+}
+
+func writeKeyed(conn *websocket.Conn, key string) error {
+	return writeJSON(conn, struct {
+		Type string `json:"type"`
+		Key  string `json:"key"`
+	}{Type: "keyed", Key: key})
+}
+
+func writeJSON(conn *websocket.Conn, value any) error {
+	data, err := json.Marshal(value)
 	if err != nil {
 		return err
 	}
