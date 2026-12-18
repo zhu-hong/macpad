@@ -1,9 +1,10 @@
 package main
 
 /*
-#cgo darwin LDFLAGS: -framework ApplicationServices
+#cgo darwin LDFLAGS: -framework ApplicationServices -framework IOKit
 
 #include <ApplicationServices/ApplicationServices.h>
+#include <IOKit/pwr_mgt/IOPMLib.h>
 
 static int macpadCursorLocation(double *x, double *y) {
 	CGEventRef event = CGEventCreate(NULL);
@@ -94,6 +95,41 @@ static int macpadPostKeyCode(int keyCode) {
 	return 0;
 }
 
+// Read the online display list and count which of those displays are asleep.
+// A disconnected or disabled display is not "asleep"; all online displays must
+// report asleep before the wake-only path is allowed to run.
+static int macpadReadDisplaySleepState(int *online, int *asleep) {
+	CGDirectDisplayID ids[32];
+	uint32_t count = 0;
+	CGError err = CGGetOnlineDisplayList(32, ids, &count);
+	if (err != kCGErrorSuccess) {
+		return (int)err;
+	}
+	int sleeping = 0;
+	for (uint32_t i = 0; i < count; i++) {
+		if (CGDisplayIsAsleep(ids[i])) {
+			sleeping++;
+		}
+	}
+	*online = (int)count;
+	*asleep = sleeping;
+	return 0;
+}
+
+static IOPMAssertionID macpadUserActivityAssertionID = 0;
+
+// Declare a remote user active. macOS powers the display on and starts its
+// normal display-sleep timer again; it does not unlock the screen.
+static int macpadDeclareUserActivity(void) {
+	IOPMAssertionID id = macpadUserActivityAssertionID;
+	IOReturn result = IOPMAssertionDeclareUserActivity(
+		CFSTR("MacPad remote input"), kIOPMUserActiveRemote, &id);
+	if (result == kIOReturnSuccess) {
+		macpadUserActivityAssertionID = id;
+	}
+	return (int)result;
+}
+
 static int macpadPostMouse(CGEventType type, double x, double y, CGMouseButton button,
 						   long long eventNumber, long long clickState) {
 	CGEventSourceRef source = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
@@ -147,6 +183,8 @@ import "C"
 
 import (
 	"errors"
+	"fmt"
+	"log"
 	"math"
 	"unsafe"
 )
@@ -242,6 +280,30 @@ func postUnicodeText(units []uint16) error {
 func postKeyCode(keyCode int) error {
 	if C.macpadPostKeyCode(C.int(keyCode)) != 0 {
 		return errors.New("unable to post the key event")
+	}
+	return nil
+}
+
+func allDisplaysAsleep() bool {
+	online, asleep, err := readDisplaySleepCounts()
+	if err != nil {
+		log.Printf("read display sleep state: %v", err)
+		return false
+	}
+	return allOnlineDisplaysAsleep(online, asleep)
+}
+
+func readDisplaySleepCounts() (online, asleep int, err error) {
+	var onlineCount, asleepCount C.int
+	if code := C.macpadReadDisplaySleepState(&onlineCount, &asleepCount); code != 0 {
+		return 0, 0, fmt.Errorf("CGGetOnlineDisplayList returned CGError %d", int(code))
+	}
+	return int(onlineCount), int(asleepCount), nil
+}
+
+func declareUserActivity() error {
+	if code := C.macpadDeclareUserActivity(); code != 0 {
+		return fmt.Errorf("IOPMAssertionDeclareUserActivity returned 0x%x", uint32(code))
 	}
 	return nil
 }

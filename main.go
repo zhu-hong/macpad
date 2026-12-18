@@ -39,6 +39,7 @@ func main() {
 		webAssets(),
 		func() bool { return robotgo.CheckAccess(false) },
 	)
+	app.displayGate = newDisplaySleepGate()
 	listener, err := net.Listen("tcp", *listenAddr)
 	if err != nil {
 		fatal("无法监听 %s：%v", *listenAddr, err)

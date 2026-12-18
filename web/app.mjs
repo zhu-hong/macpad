@@ -253,6 +253,17 @@ function handleKeyed(msg) {
   updateKeyboardControls();
 }
 
+function handleAwake() {
+  const pending = textSending ? "发送" : keySending ? "回车" : "";
+  resetSendState("已唤醒屏幕，请再操作一次");
+  resetInputState(true);
+  if (ui.keyboardSheet.open) {
+    setKeyboardNotice(
+      pending ? `已唤醒屏幕，请再点一次${pending}` : "已唤醒屏幕，请重新操作",
+    );
+  }
+}
+
 function openKeyboardComposer() {
   if (!online()) {
     return;
@@ -634,6 +645,10 @@ function handleServerMessage(data) {
   }
   if (msg?.type === "keyed") {
     handleKeyed(msg);
+    return;
+  }
+  if (msg?.type === "awake") {
+    handleAwake();
     return;
   }
   if (msg?.type !== "error") {

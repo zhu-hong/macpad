@@ -68,6 +68,14 @@ open "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Pri
 
 限制：网页不能替 Mac 的其他应用设置焦点，文字会进入 Mac 当前真正拥有键盘焦点的控件；密码框和少数不接受合成 Unicode 键盘事件的 App 可能无法输入。当前版本没有发送 Backspace、Tab、Esc 或快捷键的按键按钮。Mac 的输入法不会被调用，因为手机上已经完成了组词，Mac 收到的就是最终文字。
 
+## 屏幕睡眠唤醒
+
+当所有在线的显示器都处于 macOS 的睡眠状态（`CGDisplayIsAsleep`）时，从手机来的第一段输入只用于唤醒，不会点击、拖动或输入文字。服务器调用 `IOPMAssertionDeclareUserActivity` 让显示器重新通电，并返回 `awake` 确认；页面会丢弃这段触摸的手势状态。如果当时正在发送文字或回车，草稿会保留，并提示再点一次发送。
+
+唤醒门控用 `CGGetOnlineDisplayList` 检查在线显示器：没有连接显示器、显示器被禁用或至少还有一块在线屏幕醒着时，都不走唤醒逻辑（也不拦截输入）。屏幕重新唤醒后，下一次触摸按正常方式控制。
+
+它不会解锁屏幕；如果启用了锁屏密码，唤醒后会停在密码界面。整机睡眠时 MacPad 进程也无法接收手机输入，这条路径只适用于“系统醒着、显示器睡着”。
+
 ## 参数
 
 ```text
@@ -101,7 +109,8 @@ RobotGo（点击、滚动）+ CoreGraphics（移动、拖拽、Unicode 文本）
 - `server.go`：令牌校验、WebSocket 会话、同一时间只保留最新控制器。
 - `startup.go`：随机令牌、局域网地址发现、页面 URL。
 - `robotgo_injector.go`：鼠标注入适配层；点击和滚动交给 RobotGo，移动、拖拽和边界裁剪走 CoreGraphics。
-- `macos_input.go`：CoreGraphics CGEvent 小封装：读取光标位置、裁剪到显示器范围、发送正确的拖拽事件和 Unicode 键盘事件。
+- `macos_input.go`：CoreGraphics / IOKit 小封装：读取光标位置、裁剪到显示器范围、发送正确的拖拽事件和 Unicode 键盘事件、读取显示器睡眠状态并声明用户活动。
+- `display_sleep.go`：只在在线显示器全部睡眠时拦住唤醒用的输入批次；节流声明用户活动，并避免把唤醒手势误当成点击。
 - `unicode_text.go`：按字素簇切分文本、隔离换行，控制每个 Unicode 键盘事件的大小。
 - `web/trackpad.mjs`：不依赖 DOM 的手势识别（含双击拖动、惯性速度估算）与惯性计算，可用 Node 单测。
 - `web/app.mjs`：页面事件绑定、按 `requestAnimationFrame` 合并并发送位移、惯性滚动循环，以及键盘输入面板和 `typed` 确认处理。
@@ -121,7 +130,7 @@ node --test web/trackpad.test.mjs
 go vet ./...
 ```
 
-大多数 Go 测试使用 fake injector，不会移动真实鼠标；另有显示器边界裁剪、文本分块等纯逻辑测试。手势与惯性逻辑目前有 31 项 Node 单测。已在 macOS 27.2.1 上通过实际 WebSocket 输入路径验证了窗口拖拽、Dock 底部弹出、中英混排、emoji、多行和 2000 字文本直接输入（剪贴板 `changeCount` 前后不变），以及回车键事件。
+大多数 Go 测试使用 fake injector，不会移动真实鼠标；另有显示器边界裁剪、文本分块、显示器睡眠门控等纯逻辑测试。手势与惯性逻辑目前有 31 项 Node 单测。已在 macOS 27.2.1 上通过实际 WebSocket 输入路径验证了窗口拖拽、Dock 底部弹出、中英混排、emoji、多行和 2000 字文本直接输入（剪贴板 `changeCount` 前后不变），以及回车键事件。
 
 ## 原型边界与注意点
 
@@ -131,4 +140,6 @@ go vet ./...
 - 不包含特殊按键/快捷键、双指缩放、三指手势或系统登录/锁屏界面的控制。
 - 令牌不落盘，重启 MacPad 后旧链接会失效，需要重新扫码。手机端设置（灵敏度、反向滚动和惯性滚动）会保留。
 
-本轮改动留在工作区，未提交。
+## 许可证
+
+本项目采用 [MIT 许可证](LICENSE)。

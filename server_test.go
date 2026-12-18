@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -220,6 +221,131 @@ func TestServerInjectsEnterKeyAndAcknowledges(t *testing.T) {
 	calls := waitForCalls(t, fake, 1)
 	if len(calls) != 1 || calls[0].name != "key" || calls[0].key != "enter" {
 		t.Fatalf("injector calls = %#v, want one enter key", calls)
+	}
+}
+
+func newTestServerWithDisplayGate(t *testing.T, fake *fakeInjector, gate *displaySleepGate) *httptest.Server {
+	t.Helper()
+	web := fstest.MapFS{
+		"index.html": {Data: []byte("<!doctype html><title>MacPad test</title>")},
+		"app.mjs":    {Data: []byte("// test asset")},
+	}
+	app := newAppServer(testToken, fake, web, func() bool { return true })
+	app.displayGate = gate
+	ts := httptest.NewServer(app.handler())
+	t.Cleanup(ts.Close)
+	return ts
+}
+
+func readTestAck(t *testing.T, conn *websocket.Conn) map[string]any {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, data, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatalf("reading server acknowledgment: %v", err)
+	}
+	var ack map[string]any
+	if err := json.Unmarshal(data, &ack); err != nil {
+		t.Fatal(err)
+	}
+	return ack
+}
+
+func TestServerDisplaySleepSuppressesTheWakingClickThenAllowsTheNextBurst(t *testing.T) {
+	fake := &fakeInjector{}
+	var mu sync.Mutex
+	now := time.Unix(10_000, 0)
+	asleep := true
+	wakeCalls := 0
+	gate := &displaySleepGate{
+		allAsleep: func() bool {
+			mu.Lock()
+			defer mu.Unlock()
+			return asleep
+		},
+		declareUserActivity: func() error {
+			mu.Lock()
+			defer mu.Unlock()
+			wakeCalls++
+			asleep = false
+			return nil
+		},
+		now: func() time.Time {
+			mu.Lock()
+			defer mu.Unlock()
+			return now
+		},
+	}
+	ts := newTestServerWithDisplayGate(t, fake, gate)
+	conn := dialTestSocket(t, ts)
+
+	writeTestMessage(t, conn, message{Type: "click", Button: "left"})
+	if ack := readTestAck(t, conn); ack["type"] != "awake" {
+		t.Fatalf("sleeping-display acknowledgment = %#v, want awake", ack)
+	}
+	if calls := fake.snapshot(); len(calls) != 0 {
+		t.Fatalf("the waking click was injected: %#v", calls)
+	}
+	mu.Lock()
+	gotWakes := wakeCalls
+	now = now.Add(displayInputBurstGap)
+	mu.Unlock()
+	if gotWakes != 1 {
+		t.Fatalf("wake calls = %d, want 1", gotWakes)
+	}
+
+	writeTestMessage(t, conn, message{Type: "click", Button: "left"})
+	calls := waitForCalls(t, fake, 1)
+	if !equalCalls(calls, []injectedCall{{name: "click", button: "left"}}) {
+		t.Fatalf("calls after display wake = %#v, want one left click", calls)
+	}
+}
+
+func TestServerDisplaySleepTextGetsAwakeAckAndKeepsQueuedTextPendingOnTheClient(t *testing.T) {
+	fake := &fakeInjector{}
+	var mu sync.Mutex
+	now := time.Unix(20_000, 0)
+	asleep := true
+	gate := &displaySleepGate{
+		allAsleep: func() bool {
+			mu.Lock()
+			defer mu.Unlock()
+			return asleep
+		},
+		declareUserActivity: func() error {
+			mu.Lock()
+			defer mu.Unlock()
+			asleep = false
+			return nil
+		},
+		now: func() time.Time {
+			mu.Lock()
+			defer mu.Unlock()
+			return now
+		},
+	}
+	ts := newTestServerWithDisplayGate(t, fake, gate)
+	conn := dialTestSocket(t, ts)
+
+	writeTestMessage(t, conn, message{Type: "text", Text: "唤醒后重发"})
+	if ack := readTestAck(t, conn); ack["type"] != "awake" {
+		t.Fatalf("sleeping-display text acknowledgment = %#v, want awake", ack)
+	}
+	if calls := fake.snapshot(); len(calls) != 0 {
+		t.Fatalf("text was injected while the display slept: %#v", calls)
+	}
+
+	mu.Lock()
+	now = now.Add(displayInputBurstGap)
+	mu.Unlock()
+	writeTestMessage(t, conn, message{Type: "text", Text: "唤醒后重发"})
+	if ack := readTestAck(t, conn); ack["type"] != "typed" {
+		t.Fatalf("text acknowledgment after display wake = %#v, want typed", ack)
+	}
+	calls := waitForCalls(t, fake, 1)
+	if len(calls) != 1 || calls[0].name != "text" || calls[0].text != "唤醒后重发" {
+		t.Fatalf("calls after display wake = %#v, want the resubmitted text", calls)
 	}
 }
 

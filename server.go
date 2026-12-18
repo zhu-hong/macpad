@@ -24,10 +24,11 @@ type activeSession struct {
 }
 
 type appServer struct {
-	token      string
-	web        fs.FS
-	canInject  func() bool
-	controller *inputController
+	token       string
+	web         fs.FS
+	canInject   func() bool
+	controller  *inputController
+	displayGate *displaySleepGate
 
 	mu      sync.Mutex // serializes session state and input injection
 	nextID  uint64
@@ -133,7 +134,7 @@ func (s *appServer) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		err = s.handleSessionMessage(sessionID, msg)
+		wokeOnly, err := s.handleSessionMessage(sessionID, msg)
 		if errors.Is(err, errSuperseded) {
 			return
 		}
@@ -142,6 +143,12 @@ func (s *appServer) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 			_ = writeError(conn, "输入注入失败，请检查 macOS 的辅助控制权限。")
 			_ = conn.Close(websocket.StatusInternalError, "input injection failed")
 			return
+		}
+		if wokeOnly {
+			if err := writeAwake(conn); err != nil {
+				return
+			}
+			continue
 		}
 		var ackErr error
 		switch msg.Type {
@@ -187,13 +194,19 @@ func (s *appServer) endSession(id uint64) error {
 	return s.controller.releaseAll()
 }
 
-func (s *appServer) handleSessionMessage(id uint64, msg message) error {
+func (s *appServer) handleSessionMessage(id uint64, msg message) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.current == nil || s.current.id != id {
-		return errSuperseded
+		return false, errSuperseded
 	}
-	return s.controller.handle(msg)
+	if err := validateMessage(msg); err != nil {
+		return false, err
+	}
+	if s.displayGate != nil && s.displayGate.shouldSuppressInput() {
+		return true, nil
+	}
+	return false, s.controller.handle(msg)
 }
 
 // shutdown is called on Ctrl+C, before the process exits. It releases buttons
@@ -233,6 +246,12 @@ func writeKeyed(conn *websocket.Conn, key string) error {
 		Type string `json:"type"`
 		Key  string `json:"key"`
 	}{Type: "keyed", Key: key})
+}
+
+func writeAwake(conn *websocket.Conn) error {
+	return writeJSON(conn, struct {
+		Type string `json:"type"`
+	}{Type: "awake"})
 }
 
 func writeJSON(conn *websocket.Conn, value any) error {
